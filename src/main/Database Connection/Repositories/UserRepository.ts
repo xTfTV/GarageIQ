@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import { getDatabase } from '../connection'
 import { randomBytes, scrypt as scryptCallback } from 'node:crypto'
 import { promisify } from 'node:util'
+import { timingSafeEqual } from 'node:crypto'
 
 const scrypt = promisify(scryptCallback)
 
@@ -20,6 +21,11 @@ export interface PublicUser {
   email: string
   firstName: string
   lastName: string
+}
+
+export interface LoginUserInput {
+  usernameOrEmail: string
+  password: string
 }
 
 // Commenting for now as this is not needed yet
@@ -67,6 +73,34 @@ function validateRegistration(input: RegisterUserInput): void {
 
   if (input.password.length < 12 || input.password.length > 255) {
     throw new Error('Password must be atleast 12 characters with a max of 255 characters allowed')
+  }
+}
+
+const scryptAsync = promisify(scrypt)
+
+async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
+  try {
+    const parts = storedHash.split('$')
+
+    if (parts.length !== 4 || parts[0] !== 'scrypt' || parts[1] !== 'v1') {
+      return false
+    }
+
+    const saltHex = parts[2]
+    const hashHex = parts[3]
+
+    if (!/^[0-9a-f]{32}$/i.test(saltHex) || !/^[0-9a-f]{128}$/i.test(hashHex)) {
+      return false
+    }
+
+    const salt = Buffer.from(saltHex, 'hex')
+    const storedPasswordHash = Buffer.from(hashHex, 'hex')
+
+    const derivedHash = (await scryptAsync(password, salt, storedPasswordHash.length)) as Buffer
+
+    return timingSafeEqual(derivedHash, storedPasswordHash)
+  } catch {
+    return false
   }
 }
 
@@ -177,6 +211,57 @@ export class UserRepository {
       email: normalized.email,
       firstName: normalized.firstName,
       lastName: normalized.lastName
+    }
+  }
+
+  async authenticate(input: LoginUserInput): Promise<PublicUser> {
+    const usernameOrEmail = input.usernameOrEmail?.trim()
+    const password = input.password
+
+    if (!usernameOrEmail || typeof password !== 'string' || password.length === 0) {
+      throw new Error('Invalid username/email or password')
+    }
+
+    interface UserRow {
+      UserId: number
+      UserName: string
+      Email: string
+      FirstName: string
+      LastName: string
+      Password: string
+    }
+
+    const user = this.database
+      .prepare(
+        `
+            SELECT UserId, UserName, Email, FirstName, LastName, Password
+            FROM Users
+            WHERE LogicalCancel = 0 
+                AND (
+                    LOWER(UserName) = LOWER(?)
+                    OR LOWER(Email) = LOWER(?)
+                )
+            LIMIT 1
+        `
+      )
+      .get(usernameOrEmail, usernameOrEmail) as UserRow | undefined
+
+    if (!user) {
+      throw new Error('Invalid Username/Email')
+    }
+
+    const passwordValid = await verifyPassword(password, user.Password)
+
+    if (!passwordValid) {
+      throw new Error('Invalid Password')
+    }
+
+    return {
+      userId: user.UserId,
+      username: user.UserName,
+      email: user.Email,
+      firstName: user.FirstName,
+      lastName: user.LastName
     }
   }
 }
