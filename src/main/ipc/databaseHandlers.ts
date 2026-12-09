@@ -2,9 +2,10 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { VehicleRepository } from '../Database Connection/Repositories/VehicleRepository'
 import { ServiceTypeRepository } from '../Database Connection/Repositories/ServiceTypeRepository'
 import { IPC_CHANNELS } from '../../shared/garageIQApi'
+import { AuthService } from '../Services/AuthService'
 import { getDatabase } from '../Database Connection/connection'
 import { UserRepository } from '../Database Connection/Repositories/UserRepository'
-import type { RegisterUserRequest } from '../../shared/garageIQApi'
+import type { LoginRequest, RegisterUserRequest } from '../../shared/garageIQApi'
 
 function validateId(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -36,6 +37,7 @@ function safeOperation<T>(operation: string, callback: () => T): T {
 }
 
 export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
+  const authService = new AuthService(new UserRepository())
   const vehicleRepository = new VehicleRepository()
   const serviceTypeRepository = new ServiceTypeRepository()
   const userRepository = new UserRepository()
@@ -118,5 +120,36 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
       // Keep database details out of the renderer
       throw new Error('Unable to complete registration', { cause: error })
     }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGIN, async (event, input: LoginRequest) => {
+    validateSender(event, mainWindow)
+
+    if (
+      !input ||
+      typeof input.usernameOrEmail !== 'string' ||
+      typeof input.password !== 'string' ||
+      input.usernameOrEmail.length > 254 ||
+      input.password.length > 128
+    ) {
+      throw new Error('Invalid Username/Email or password')
+    }
+
+    try {
+      return await authService.login(input)
+    } catch {
+      throw new Error('Unable to sign in with these credentials')
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_GET_SESSION, (event) => {
+    validateSender(event, mainWindow)
+
+    return authService.getSession()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, (event) => {
+    validateSender(event, mainWindow)
+    authService.logout()
   })
 }
