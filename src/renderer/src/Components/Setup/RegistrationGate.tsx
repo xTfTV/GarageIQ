@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
+
 import Register from '../../Pages/Register'
 import Login from '../../Pages/Login'
+import AccountMenu from './AccountMenu'
+
 import type { AuthenticatedUser } from '../../../../shared/garageIQApi'
 
 interface RegisterGateProps {
@@ -52,7 +55,26 @@ function RegistrationGate({ children }: RegisterGateProps): React.JSX.Element {
     setScreen('authenticated')
   }
 
-  function handleRegistrationSuccess(): void {
+  async function handleRegistrationSuccess(): Promise<void> {
+    setScreen('loading')
+
+    try {
+      const session = await window.garageIQ.auth.getSession()
+
+      if (session) {
+        setCurrentUser(session)
+        setScreen('authenticated')
+      } else {
+        setCurrentUser(null)
+        setScreen('login')
+      }
+    } catch {
+      setCurrentUser(null)
+      setScreen('login')
+    }
+  }
+
+  function handleLoggedOut(): void {
     setCurrentUser(null)
     setScreen('login')
   }
@@ -67,14 +89,14 @@ function RegistrationGate({ children }: RegisterGateProps): React.JSX.Element {
 
   if (screen === 'error') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0b1220] text-red-400">
+      <div className="flex min-h-screen items-center justify-center bg-[#0b1220] px-6 text-center text-red-400">
         Unable to load account information
       </div>
     )
   }
 
   if (screen === 'register') {
-    return <Register onRegistered={handleRegistrationSuccess} />
+    return <Register onRegistered={() => void handleRegistrationSuccess()} />
   }
 
   if (screen === 'login') {
@@ -84,7 +106,13 @@ function RegistrationGate({ children }: RegisterGateProps): React.JSX.Element {
   }
 
   if (screen === 'authenticated' && currentUser) {
-    return <>{children}</>
+    return (
+      <>
+        {children}
+
+        <AccountMenu user={currentUser} onLoggedOut={handleLoggedOut} />
+      </>
+    )
   }
 
   return <></>

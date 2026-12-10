@@ -118,9 +118,19 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
     validateSender(event, mainWindow)
 
     try {
-      return await userRepository.register(input)
+      const registeredUser = await userRepository.register(input)
+
+      await authService.login({
+        usernameOrEmail: registeredUser.username,
+        password: input.password
+      })
+
+      return registeredUser
     } catch (error) {
-      console.error('[GarageIQ] User registration failed: ', error)
+      console.error(
+        '[GarageIQ] User registration failed: ',
+        error instanceof Error ? error.message : 'Unkown Error'
+      )
 
       // Keep database details out of the renderer
       throw new Error('Unable to complete registration', { cause: error })
