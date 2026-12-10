@@ -21,7 +21,7 @@ const validCredentials: LoginUserInput = {
 }
 
 function createAuthenticator(): {
-  authenticate: (input: LoginUserInput) => Promise<PublicUser>
+  authenticate: ReturnType<typeof vi.fn<(input: LoginUserInput) => Promise<PublicUser>>>
 } {
   return {
     authenticate: vi.fn(async (input: LoginUserInput): Promise<PublicUser> => {
@@ -33,6 +33,28 @@ function createAuthenticator(): {
       }
 
       throw new Error('Invalid username/email or password')
+    })
+  }
+}
+
+function createPersistence(): {
+  save: ReturnType<typeof vi.fn<(user: PublicUser) => Promise<void>>>
+  restore: ReturnType<typeof vi.fn<() => Promise<PublicUser | null>>>
+  clear: ReturnType<typeof vi.fn<() => Promise<void>>>
+} {
+  let savedUser: PublicUser | null = null
+
+  return {
+    save: vi.fn(async (user: PublicUser): Promise<void> => {
+      savedUser = { ...user }
+    }),
+
+    restore: vi.fn(async (): Promise<PublicUser | null> => {
+      return savedUser ? { ...savedUser } : null
+    }),
+
+    clear: vi.fn(async (): Promise<void> => {
+      savedUser = null
     })
   }
 }
@@ -157,5 +179,88 @@ describe('GarageIQ Authentication Session Management', () => {
 
     expect(authService.getSession()).toEqual(testUser)
     expect(authService.requireUserId()).toBe(1)
+  })
+})
+
+describe('GarageIQ Persistent Authentication', () => {
+  it('TC-12: Saves the authenticated session', async () => {
+    const persistence = createPersistence()
+    const service = new AuthService(createAuthenticator(), persistence)
+
+    await service.login(validCredentials)
+
+    expect(persistence.save).toHaveBeenCalledWith(testUser)
+    expect(service.isAuthenticated()).toBe(true)
+  })
+
+  it('TC-13: Restores a saved session after restart', async () => {
+    const persistence = createPersistence()
+
+    const firstInstance = new AuthService(createAuthenticator(), persistence)
+
+    await firstInstance.login(validCredentials)
+
+    const restartedInstance = new AuthService(createAuthenticator(), persistence)
+
+    expect(restartedInstance.isAuthenticated()).toBe(false)
+
+    const restoredUser = await restartedInstance.restoreSession()
+
+    expect(restoredUser).toEqual(testUser)
+    expect(restartedInstance.isAuthenticated()).toBe(true)
+  })
+
+  it('TC-14: Returns null when no saved session exists', async () => {
+    const persistence = createPersistence()
+
+    const service = new AuthService(createAuthenticator(), persistence)
+
+    const result = await service.restoreSession()
+
+    expect(result).toBeNull()
+    expect(service.isAuthenticated()).toBe(false)
+  })
+
+  it('TC-15: Deletes the saved session after logout', async () => {
+    const persistence = createPersistence()
+    const service = new AuthService(createAuthenticator(), persistence)
+
+    await service.login(validCredentials)
+
+    await service.logoutPersistent()
+
+    expect(service.isAuthenticated()).toBe(false)
+    expect(persistence.clear).toHaveBeenCalledOnce()
+
+    const restartedInstance = new AuthService(createAuthenticator(), persistence)
+
+    expect(await restartedInstance.restoreSession()).toBeNull()
+  })
+
+  it('TC-16: Continues with an in-memory session if saving fails', async () => {
+    const persistence = createPersistence()
+
+    persistence.save.mockRejectedValueOnce(new Error('Secure storage unavailable'))
+
+    const service = new AuthService(createAuthenticator(), persistence)
+
+    const user = await service.login(validCredentials)
+
+    expect(user).toEqual(testUser)
+    expect(service.isAuthenticated()).toBe(true)
+    expect(persistence.clear).toHaveBeenCalledOnce()
+  })
+
+  it('TC-17: Never passes a password to persistent storage', async () => {
+    const persistence = createPersistence()
+    const service = new AuthService(createAuthenticator(), persistence)
+
+    await service.login(validCredentials)
+
+    const savedUser = persistence.save.mock.calls[0][0]
+
+    expect(savedUser).not.toHaveProperty('password')
+    expect(savedUser).not.toHaveProperty('Password')
+    expect(savedUser).toEqual(testUser)
   })
 })

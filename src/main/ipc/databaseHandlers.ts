@@ -6,6 +6,7 @@ import { AuthService } from '../Services/AuthService'
 import { getDatabase } from '../Database Connection/connection'
 import { UserRepository } from '../Database Connection/Repositories/UserRepository'
 import type { LoginRequest, RegisterUserRequest } from '../../shared/garageIQApi'
+import { PersistentSessionStore } from '../Services/PersistentSessionStore'
 
 function validateId(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -37,7 +38,11 @@ function safeOperation<T>(operation: string, callback: () => T): T {
 }
 
 export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
-  const authService = new AuthService(new UserRepository())
+  const database = getDatabase()
+  const authService = new AuthService(
+    new UserRepository(database),
+    new PersistentSessionStore(database)
+  )
   const vehicleRepository = new VehicleRepository()
   const serviceTypeRepository = new ServiceTypeRepository()
   const userRepository = new UserRepository()
@@ -145,11 +150,11 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.AUTH_GET_SESSION, (event) => {
     validateSender(event, mainWindow)
 
-    return authService.getSession()
+    return authService.restoreSession()
   })
 
   ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, (event) => {
     validateSender(event, mainWindow)
-    authService.logout()
+    authService.logoutPersistent()
   })
 }
