@@ -153,7 +153,7 @@ export class PersistentSessionStore {
       .prepare(
         `
             SELECT u.UserId, u.UserName, u.Email, u.FirstName, u.LastName 
-            FROM AuthSession AS s 
+            FROM AuthSessions AS s 
             INNER JOIN Users AS u
                 ON u.UserId = s.UserId
             WHERE s.TokenHash = ?

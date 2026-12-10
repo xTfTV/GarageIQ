@@ -77,8 +77,8 @@ export class AuthService {
       }
 
       return this.getRequiredUser()
-    } catch {
-      console.warn('Unable to restore the previous session')
+    } catch (error) {
+      console.error('Unable to restore the previous session: ', error)
       return null
     }
   }
