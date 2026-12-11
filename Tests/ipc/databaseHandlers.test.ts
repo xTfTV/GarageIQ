@@ -1,12 +1,14 @@
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
+
 import {
   createTestDatabase,
   initializeTestSchema,
-  insertTestUser,
   insertTestVehicle
 } from '../Helpers/testDatabase'
+
+import { UserRepository } from '../../src/main/Database Connection/Repositories/UserRepository'
 
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>()
@@ -17,12 +19,22 @@ vi.mock('electron', () => ({
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
       mocks.handlers.set(channel, handler)
     },
+
     removeHandler: (channel: string) => {
       mocks.handlers.delete(channel)
     }
   },
 
-  app: { isPackaged: false }
+  app: {
+    isPackaged: false,
+    getPath: vi.fn(() => '/tmp/garageiq-test'),
+    getAppPath: vi.fn(() => process.cwd())
+  },
+
+  safeStorage: {
+    isAsyncEncryptionAvailable: vi.fn(async () => false),
+    getSelectedStorageBackend: vi.fn(() => 'basic_text')
+  }
 }))
 
 let database: Database.Database
@@ -57,11 +69,34 @@ function invoke(channel: string, ...args: unknown[]): unknown {
   return handler(validEvent, ...args)
 }
 
+async function loginTestUser(): Promise<number> {
+  const userRepository = new UserRepository(database)
+
+  const password = 'GarageIQTestPassword123!'
+
+  const user = await userRepository.register({
+    username: 'ipc_test_user',
+    email: 'ipc.test@example.com',
+    firstName: 'IPC',
+    lastName: 'Tester',
+    dob: '2000-06-15',
+    password
+  })
+
+  await invoke(IPC_CHANNELS.AUTH_LOGIN, {
+    usernameOrEmail: user.username,
+    password
+  })
+
+  return user.userId
+}
+
 beforeEach(() => {
   database = createTestDatabase()
   initializeTestSchema(database)
 
   mocks.handlers.clear()
+
   registerDatabaseIpcHandlers(mainWindow)
 })
 
@@ -80,11 +115,13 @@ describe('GarageIQ IPC handlers', () => {
 
   it('returns all active service types', () => {
     const result = invoke(IPC_CHANNELS.SERVICE_TYPES_ALL) as unknown[]
+
     expect(result).toHaveLength(25)
   })
 
   it('returns a service type by ID', () => {
     const result = invoke(IPC_CHANNELS.SERVICE_TYPE_BY_ID, 1) as { ServiceTypeName: string }
+
     expect(result.ServiceTypeName).toBe('Engine Oil Change')
   })
 
@@ -92,17 +129,21 @@ describe('GarageIQ IPC handlers', () => {
     expect(invoke(IPC_CHANNELS.SERVICE_TYPE_BY_ID, 999999)).toBeNull()
   })
 
-  it('returns the vehicle belonging to a user', () => {
-    const userId = insertTestUser(database)
+  it('returns the vehicle belonging to a user', async () => {
+    const userId = await loginTestUser()
+
     insertTestVehicle(database, userId)
 
     const vehicles = invoke(IPC_CHANNELS.VEHICLES_BY_USER, userId) as unknown[]
+
     expect(vehicles).toHaveLength(1)
   })
 
   it('rejects invalid UserIds', () => {
     expect(() => invoke(IPC_CHANNELS.VEHICLES_BY_USER, -1)).toThrow()
+
     expect(() => invoke(IPC_CHANNELS.VEHICLES_BY_USER, '1')).toThrow()
+
     expect(() => invoke(IPC_CHANNELS.VEHICLES_BY_USER, null)).toThrow()
   })
 
@@ -112,6 +153,7 @@ describe('GarageIQ IPC handlers', () => {
 
   it('rejects request from an unauthorized sender', () => {
     const handler = mocks.handlers.get(IPC_CHANNELS.SERVICE_TYPES_ALL)
+
     expect(handler).toBeDefined()
 
     const invalidEvent = {
@@ -136,12 +178,12 @@ describe('GarageIQ IPC handlers', () => {
     expect(result.foreignKeysEnabled).toBe(true)
   })
 
-  it('does not expose the SQL errors to the renderer', () => {
-    // Safe: this table exists only in the
-    // temporary in-memory db
+  it('does not expose the SQL errors to the renderer', async () => {
+    const userId = await loginTestUser()
+
     database.exec('DROP TABLE Vehicles')
 
-    expect(() => invoke(IPC_CHANNELS.VEHICLES_BY_USER, 1)).toThrow(
+    expect(() => invoke(IPC_CHANNELS.VEHICLES_BY_USER, userId)).toThrow(
       'Unable to complete database request'
     )
   })

@@ -2,9 +2,12 @@ import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { VehicleRepository } from '../Database Connection/Repositories/VehicleRepository'
 import { ServiceTypeRepository } from '../Database Connection/Repositories/ServiceTypeRepository'
 import { IPC_CHANNELS } from '../../shared/garageIQApi'
+import { AuthService } from '../Services/AuthService'
 import { getDatabase } from '../Database Connection/connection'
 import { UserRepository } from '../Database Connection/Repositories/UserRepository'
-import type { RegisterUserRequest } from '../../shared/garageIQApi'
+import type { LoginRequest, RegisterUserRequest } from '../../shared/garageIQApi'
+import { PersistentSessionStore } from '../Services/PersistentSessionStore'
+import { AuthorizationService } from '../Services/AuthorizationService'
 
 function validateId(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -36,9 +39,15 @@ function safeOperation<T>(operation: string, callback: () => T): T {
 }
 
 export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
+  const database = getDatabase()
+  const authService = new AuthService(
+    new UserRepository(database),
+    new PersistentSessionStore(database)
+  )
   const vehicleRepository = new VehicleRepository()
   const serviceTypeRepository = new ServiceTypeRepository()
   const userRepository = new UserRepository()
+  const authorization = new AuthorizationService(authService, database)
 
   // Replace the existing handlers when Electron recreates
   // the application window
@@ -46,24 +55,27 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
     ipcMain.removeHandler(channel)
   }
 
-  ipcMain.handle(IPC_CHANNELS.VEHICLES_BY_USER, (event, userId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.VEHICLES_BY_USER, (event, requestedUserId: number) => {
     validateSender(event, mainWindow)
 
-    const validUserId = validateId(userId, 'UserId')
+    const userId = authorization.requireSameUserId(requestedUserId)
 
-    return safeOperation('get vehicles by user', () => vehicleRepository.findByUserId(validUserId))
+    return safeOperation('get vehicles by user', () => vehicleRepository.findByUserId(userId))
   })
 
-  ipcMain.handle(IPC_CHANNELS.VEHICLE_BY_ID, (event, vehicleId: unknown, userId: unknown) => {
-    validateSender(event, mainWindow)
+  ipcMain.handle(
+    IPC_CHANNELS.VEHICLE_BY_ID,
+    (event, vehicleId: number, requestedUserId: number) => {
+      validateSender(event, mainWindow)
 
-    const validVehicleId = validateId(vehicleId, 'VehicleId')
-    const validUserId = validateId(userId, 'UserId')
+      const validVehicleId = validateId(vehicleId, 'VehicleId')
+      const userId = authorization.requireSameUserId(requestedUserId)
 
-    return safeOperation('get vehicle by ID', () =>
-      vehicleRepository.findById(validVehicleId, validUserId)
-    )
-  })
+      return safeOperation('get vehicle by ID', () =>
+        vehicleRepository.findById(validVehicleId, userId)
+      )
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.SERVICE_TYPE_BY_ID, (event, serviceTypeId: unknown) => {
     validateSender(event, mainWindow)
@@ -111,12 +123,53 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
     validateSender(event, mainWindow)
 
     try {
-      return await userRepository.register(input)
+      const registeredUser = await userRepository.register(input)
+
+      await authService.login({
+        usernameOrEmail: registeredUser.username,
+        password: input.password
+      })
+
+      return registeredUser
     } catch (error) {
-      console.error('[GarageIQ] User registration failed: ', error)
+      console.error(
+        '[GarageIQ] User registration failed: ',
+        error instanceof Error ? error.message : 'Unkown Error'
+      )
 
       // Keep database details out of the renderer
       throw new Error('Unable to complete registration', { cause: error })
     }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGIN, async (event, input: LoginRequest) => {
+    validateSender(event, mainWindow)
+
+    if (
+      !input ||
+      typeof input.usernameOrEmail !== 'string' ||
+      typeof input.password !== 'string' ||
+      input.usernameOrEmail.length > 254 ||
+      input.password.length > 128
+    ) {
+      throw new Error('Invalid Username/Email or password')
+    }
+
+    try {
+      return await authService.login(input)
+    } catch {
+      throw new Error('Unable to sign in with these credentials')
+    }
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_GET_SESSION, (event) => {
+    validateSender(event, mainWindow)
+
+    return authService.restoreSession()
+  })
+
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, async (event) => {
+    validateSender(event, mainWindow)
+    await authService.logoutPersistent()
   })
 }

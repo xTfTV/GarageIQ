@@ -24,6 +24,12 @@ const garageIQApi: GarageIQApi = {
   users: {
     hasLocalAccount: () => ipcRenderer.invoke(IPC_CHANNELS.USERS_HAS_ACCOUNT),
     register: (input) => ipcRenderer.invoke(IPC_CHANNELS.USERS_REGISTER, input)
+  },
+
+  auth: {
+    login: (input) => ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGIN, input),
+    getSession: () => ipcRenderer.invoke(IPC_CHANNELS.AUTH_GET_SESSION),
+    logout: () => ipcRenderer.invoke(IPC_CHANNELS.AUTH_LOGOUT)
   }
 }
 
