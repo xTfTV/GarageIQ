@@ -7,6 +7,7 @@ import { getDatabase } from '../Database Connection/connection'
 import { UserRepository } from '../Database Connection/Repositories/UserRepository'
 import type { LoginRequest, RegisterUserRequest } from '../../shared/garageIQApi'
 import { PersistentSessionStore } from '../Services/PersistentSessionStore'
+import { AuthorizationService } from '../Services/AuthorizationService'
 
 function validateId(value: unknown, field: string): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
@@ -46,6 +47,7 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
   const vehicleRepository = new VehicleRepository()
   const serviceTypeRepository = new ServiceTypeRepository()
   const userRepository = new UserRepository()
+  const authorization = new AuthorizationService(authService, database)
 
   // Replace the existing handlers when Electron recreates
   // the application window
@@ -53,24 +55,27 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
     ipcMain.removeHandler(channel)
   }
 
-  ipcMain.handle(IPC_CHANNELS.VEHICLES_BY_USER, (event, userId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.VEHICLES_BY_USER, (event, requestedUserId: number) => {
     validateSender(event, mainWindow)
 
-    const validUserId = validateId(userId, 'UserId')
+    const userId = authorization.requireSameUserId(requestedUserId)
 
-    return safeOperation('get vehicles by user', () => vehicleRepository.findByUserId(validUserId))
+    return safeOperation('get vehicles by user', () => vehicleRepository.findByUserId(userId))
   })
 
-  ipcMain.handle(IPC_CHANNELS.VEHICLE_BY_ID, (event, vehicleId: unknown, userId: unknown) => {
-    validateSender(event, mainWindow)
+  ipcMain.handle(
+    IPC_CHANNELS.VEHICLE_BY_ID,
+    (event, vehicleId: number, requestedUserId: number) => {
+      validateSender(event, mainWindow)
 
-    const validVehicleId = validateId(vehicleId, 'VehicleId')
-    const validUserId = validateId(userId, 'UserId')
+      const validVehicleId = validateId(vehicleId, 'VehicleId')
+      const userId = authorization.requireSameUserId(requestedUserId)
 
-    return safeOperation('get vehicle by ID', () =>
-      vehicleRepository.findById(validVehicleId, validUserId)
-    )
-  })
+      return safeOperation('get vehicle by ID', () =>
+        vehicleRepository.findById(validVehicleId, userId)
+      )
+    }
+  )
 
   ipcMain.handle(IPC_CHANNELS.SERVICE_TYPE_BY_ID, (event, serviceTypeId: unknown) => {
     validateSender(event, mainWindow)
@@ -163,8 +168,8 @@ export function registerDatabaseIpcHandlers(mainWindow: BrowserWindow): void {
     return authService.restoreSession()
   })
 
-  ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, (event) => {
+  ipcMain.handle(IPC_CHANNELS.AUTH_LOGOUT, async (event) => {
     validateSender(event, mainWindow)
-    authService.logoutPersistent()
+    await authService.logoutPersistent()
   })
 }
