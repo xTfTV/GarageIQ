@@ -3,6 +3,30 @@ import { getDatabase } from '../connection'
 import type { Vehicle } from '../Types/entities'
 import { executeDatabaseOperation } from '../Utils/databaseErrors'
 
+export interface CreateVehicleInput {
+  vehicleYear: number
+  make: string
+  model: string
+  trim?: string | null
+  vin?: string | null
+  licensePlate?: string | null
+  color?: string | null
+  mileage: number
+  purchaseDate?: string | null
+}
+
+export interface UpdateVehicleInput {
+  vehicleYear: number
+  make: string
+  model: string
+  trim?: string | null
+  vin?: string | null
+  licensePlate?: string | null
+  color?: string | null
+  mileage: number
+  purchaseDate?: string | null
+}
+
 export class VehicleRepository {
   constructor(private readonly database: Database.Database = getDatabase()) {}
 
@@ -50,5 +74,84 @@ export class VehicleRepository {
             `)
       return (statement.get(vehicleId, userId) as Vehicle | undefined) ?? null
     })
+  }
+
+  create(userId: number, input: CreateVehicleInput): number {
+    const result = this.database
+      .prepare(
+        `
+        INSERT INTO Vehicles 
+          (UserId, VehicleYear, Make, Model, Trim, VIN, LicensePlate, Color, Mileage, PurchaseDate, LogicalCancel)
+        VALUES
+          (?,?,?,?,?,?,?,?,?,?,0)
+      `
+      )
+      .run(
+        userId,
+        input.vehicleYear,
+        input.make,
+        input.model,
+        input.trim ?? null,
+        input.vin ?? null,
+        input.licensePlate ?? null,
+        input.color ?? null,
+        input.mileage,
+        input.purchaseDate ?? null
+      )
+
+    return Number(result.lastInsertRowid)
+  }
+
+  update(vehicleId: number, userId: number, input: UpdateVehicleInput): boolean {
+    const result = this.database
+      .prepare(
+        `
+        UPDATE Vehicles
+        SET
+          VehicleYear = ?,
+          Make = ?,
+          Model = ?,
+          Trim = ?,
+          VIN = ?,
+          LicensePlate = ?,
+          Color = ?,
+          Mileage = ?,
+          PurchaseDate = ?
+        WHERE VehicleId = ?
+          AND UserId = ?
+          AND LogicalCancel = 0
+      `
+      )
+      .run(
+        input.vehicleYear,
+        input.make,
+        input.model,
+        input.trim ?? null,
+        input.vin ?? null,
+        input.licensePlate ?? null,
+        input.color ?? null,
+        input.mileage,
+        input.purchaseDate ?? null,
+        vehicleId,
+        userId
+      )
+
+    return result.changes > 0
+  }
+
+  logicalDelete(vehicleId: number, userId: number): boolean {
+    const result = this.database
+      .prepare(
+        `
+        UPDATE Vehicles
+        SET LogicalCancel = 1
+        WHERE VehicleId = ?
+          AND UserId = ?
+          AND LogicalCancel = 0
+      `
+      )
+      .run(vehicleId, userId)
+
+    return result.changes > 0
   }
 }
